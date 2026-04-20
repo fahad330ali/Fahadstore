@@ -1,0 +1,71 @@
+'use client'
+
+import { useState, useEffect } from 'react'
+import { useRouter } from 'next/navigation'
+import { supabase } from '@/lib/supabase'
+import { useCart } from '@/hooks/useCart'
+import toast from 'react-hot-toast'
+import CheckoutForm from '@/components/CheckoutForm'
+import OrderSummary from '@/components/OrderSummary'
+
+export default function CheckoutPage() {
+  const router = useRouter()
+  const { cartItems, getTotal, clearCart } = useCart()
+  const [user, setUser] = useState<any>(null)
+  const [paymentMethods, setPaymentMethods] = useState<any[]>([])
+  const [loading, setLoading] = useState(false)
+
+  useEffect(() => { checkUser(); fetchPaymentMethods() }, [])
+
+  const checkUser = async () => {
+    const { data: { user } } = await supabase.auth.getUser()
+    setUser(user)
+    if (!user) router.push('/login?redirect=/checkout')
+  }
+
+  const fetchPaymentMethods = async () => {
+    const { data } = await supabase.from('payment_methods').select('*').eq('is_active', true).order('sort_order')
+    if (data) setPaymentMethods(data)
+  }
+
+  const handleSubmitOrder = async (formData: any) => {
+    if (cartItems.length === 0) { toast.error('Your cart is empty'); return }
+    setLoading(true)
+    try {
+      const orderNumber = `ORD-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`
+      const subtotal = getTotal()
+      const shippingCost = subtotal > 5000 ? 0 : 200
+      const totalAmount = subtotal + shippingCost
+      const { data: order, error: orderError } = await supabase.from('orders').insert({
+        order_number: orderNumber, user_id: user.id, customer_name: formData.fullName, customer_email: user.email,
+        customer_phone: formData.phone, shipping_address: formData.address, shipping_city: formData.city,
+        shipping_cost: shippingCost, subtotal: subtotal, total_amount: totalAmount,
+        payment_method: formData.paymentMethod, payment_status: 'pending',
+      }).select().single()
+      if (orderError) throw orderError
+      const orderItems = cartItems.map(item => ({
+        order_id: order.id, product_id: item.product_id, product_name: item.product?.name || '',
+        product_price: item.product?.discount_price || item.product?.price || 0, quantity: item.quantity,
+        size: item.size, color: item.color, total_price: (item.product?.discount_price || item.product?.price || 0) * item.quantity,
+      }))
+      const { error: itemsError } = await supabase.from('order_items').insert(orderItems)
+      if (itemsError) throw itemsError
+      await clearCart()
+      toast.success('Order placed successfully!')
+      router.push(`/account/orders/${order.id}`)
+    } catch (error: any) { toast.error(error.message || 'Failed to place order') } 
+    finally { setLoading(false) }
+  }
+
+  if (!user) return (<div className="min-h-screen flex items-center justify-center"><div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600"></div></div>)
+
+  return (
+    <div className="container mx-auto px-4 py-8">
+      <h1 className="text-3xl font-bold text-gray-900 dark:text-white mb-8">Checkout</h1>
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
+        <div><div className="bg-white dark:bg-gray-800 rounded-xl shadow p-6 mb-6"><h2 className="text-xl font-semibold text-gray-900 dark:text-white mb-6">Shipping Information</h2><CheckoutForm user={user} paymentMethods={paymentMethods} onSubmit={handleSubmitOrder} loading={loading} /></div></div>
+        <div><OrderSummary cartItems={cartItems} /><div className="bg-white dark:bg-gray-800 rounded-xl shadow p-6 mt-6"><h3 className="text-lg font-semibold text-gray-900 dark:text-white mb-4">Available Payment Methods</h3><div className="space-y-4">{paymentMethods.map((method) => (<div key={method.id} className="p-4 border border-gray-200 dark:border-gray-700 rounded-lg"><div className="flex items-center justify-between mb-2"><span className="font-medium text-gray-900 dark:text-white">{method.name}</span>{method.logo_url && <img src={method.logo_url} alt={method.name} className="h-8" />}</div>{method.account_number && <p className="text-sm text-gray-600 dark:text-gray-400">Account: {method.account_number}</p>}{method.instructions && <p className="text-sm text-gray-500 dark:text-gray-500 mt-2">{method.instructions}</p>}</div>))}</div></div></div>
+      </div>
+    </div>
+  )
+}

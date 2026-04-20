@@ -1,0 +1,51 @@
+'use client'
+
+import { useState, useEffect } from 'react'
+import { supabase } from '@/lib/supabase'
+import { Users, ShoppingBag, Package, DollarSign, TrendingUp } from 'lucide-react'
+import StatCard from '@/components/admin/StatCard'
+import RecentOrders from '@/components/admin/RecentOrders'
+import SalesChart from '@/components/admin/SalesChart'
+
+export default function AdminDashboard() {
+  const [stats, setStats] = useState({ totalUsers: 0, totalOrders: 0, totalProducts: 0, totalRevenue: 0, todayOrders: 0, todayRevenue: 0 })
+  const [loading, setLoading] = useState(true)
+
+  useEffect(() => { fetchDashboardStats() }, [])
+
+  const fetchDashboardStats = async () => {
+    try {
+      const today = new Date()
+      const startOfToday = new Date(today.setHours(0, 0, 0, 0))
+      const endOfToday = new Date(today.setHours(23, 59, 59, 999))
+      const [{ count: usersCount }, { count: productsCount }, { count: ordersCount }, { count: todayOrdersCount }, { data: revenueData }, { data: todayRevenueData }] = await Promise.all([
+        supabase.from('profiles').select('*', { count: 'exact', head: true }),
+        supabase.from('products').select('*', { count: 'exact', head: true }),
+        supabase.from('orders').select('*', { count: 'exact', head: true }),
+        supabase.from('orders').select('*', { count: 'exact', head: true }).gte('created_at', startOfToday.toISOString()).lte('created_at', endOfToday.toISOString()),
+        supabase.from('orders').select('total_amount').eq('payment_status', 'approved'),
+        supabase.from('orders').select('total_amount').eq('payment_status', 'approved').gte('created_at', startOfToday.toISOString()).lte('created_at', endOfToday.toISOString()),
+      ])
+      const totalRevenue = revenueData?.reduce((sum, order) => sum + order.total_amount, 0) || 0
+      const todayRevenueTotal = todayRevenueData?.reduce((sum, order) => sum + order.total_amount, 0) || 0
+      setStats({ totalUsers: usersCount || 0, totalOrders: ordersCount || 0, totalProducts: productsCount || 0, totalRevenue, todayOrders: todayOrdersCount || 0, todayRevenue: todayRevenueTotal })
+    } catch (error) { console.error('Error fetching stats:', error) } finally { setLoading(false) }
+  }
+
+  return (
+    <div>
+      <h1 className="text-3xl font-bold text-gray-900 dark:text-white mb-6">Dashboard Overview</h1>
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
+        <StatCard title="Total Users" value={stats.totalUsers} icon={Users} trend="+12%" trendUp={true} loading={loading} />
+        <StatCard title="Total Orders" value={stats.totalOrders} icon={ShoppingBag} trend="+23%" trendUp={true} loading={loading} />
+        <StatCard title="Total Products" value={stats.totalProducts} icon={Package} trend="+5%" trendUp={true} loading={loading} />
+        <StatCard title="Total Revenue" value={`PKR ${stats.totalRevenue.toLocaleString()}`} icon={DollarSign} trend="+18%" trendUp={true} loading={loading} />
+      </div>
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-8">
+        <div className="lg:col-span-2"><div className="bg-white dark:bg-gray-800 rounded-xl shadow p-6"><h2 className="text-xl font-semibold text-gray-900 dark:text-white mb-4">Sales Overview (Last 30 Days)</h2><SalesChart /></div></div>
+        <div className="bg-white dark:bg-gray-800 rounded-xl shadow p-6"><h2 className="text-xl font-semibold text-gray-900 dark:text-white mb-4">Today's Summary</h2><div className="space-y-4"><div className="flex items-center justify-between p-4 bg-blue-50 dark:bg-blue-900/20 rounded-lg"><div><p className="text-sm text-gray-600 dark:text-gray-400">Today's Orders</p><p className="text-2xl font-bold text-gray-900 dark:text-white">{stats.todayOrders}</p></div><TrendingUp className="h-8 w-8 text-green-500" /></div><div className="flex items-center justify-between p-4 bg-green-50 dark:bg-green-900/20 rounded-lg"><div><p className="text-sm text-gray-600 dark:text-gray-400">Today's Revenue</p><p className="text-2xl font-bold text-gray-900 dark:text-white">PKR {stats.todayRevenue.toLocaleString()}</p></div><DollarSign className="h-8 w-8 text-blue-500" /></div></div></div>
+      </div>
+      <div className="bg-white dark:bg-gray-800 rounded-xl shadow"><div className="px-6 py-4 border-b border-gray-200 dark:border-gray-700"><h2 className="text-xl font-semibold text-gray-900 dark:text-white">Recent Orders</h2></div><RecentOrders /></div>
+    </div>
+  )
+}
